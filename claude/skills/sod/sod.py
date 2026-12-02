@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start-of-day: seed the four-section daily note and regenerate its two Bases.
+"""Start-of-day: seed the three-section daily note and regenerate its two Bases.
 
 Stdlib only by design — PyYAML is not installed and must not be added.
 This script owns every deterministic decision; human-judged commitments are
@@ -149,80 +149,6 @@ def sh(args, retries=5, backoff=1.5):
             if attempt == retries:
                 raise
             time.sleep(backoff * (attempt + 1))
-
-
-# --- PR REVIEW BACKLOG -------------------------------------------------------
-# Four selection criteria, merged and deduped by (repo, number). `author` is
-# never queried. `review-requested @me` covers direct requests of me,
-# separate from the two team criteria.
-
-PR_FIELDS = "number,title,url,createdAt,isDraft"
-
-PR_QUERIES = [
-    ("review-requested", True, [
-        "gh", "search", "prs", "--review-requested", "@me", "--state", "open",
-        "--owner", "huntresslabs", "--json", PR_FIELDS + ",repository",
-        "--limit", "100"]),
-    ("team:infrastructure-sre", False, [
-        "gh", "search", "prs", "--review-requested", "huntresslabs/infrastructure-sre",
-        "--state", "open", "--owner", "huntresslabs",
-        "--json", PR_FIELDS + ",repository", "--limit", "100"]),
-    ("team:idex", False, [
-        "gh", "search", "prs", "--review-requested", "huntresslabs/idex",
-        "--state", "open", "--owner", "huntresslabs",
-        "--json", PR_FIELDS + ",repository", "--limit", "100"]),
-    ("repo:infra-elastic", False, [
-        "gh", "pr", "list", "--repo", "huntresslabs/infra-elastic",
-        "--state", "open", "--json", PR_FIELDS, "--limit", "100"]),
-]
-
-
-def gh_json(args):
-    return json.loads(sh(args) or "[]")
-
-
-def collect_prs():
-    merged = {}
-    for reason, keep_drafts, args in PR_QUERIES:
-        for raw in gh_json(args):
-            if raw.get("isDraft") and not keep_drafts:
-                continue
-            # `gh pr list` omits the repository field; that query is repo-scoped.
-            repo = (raw.get("repository") or {}).get("nameWithOwner") \
-                or "huntresslabs/infra-elastic"
-            row = merged.setdefault((repo, raw["number"]), {
-                "repo": repo,
-                "number": raw["number"],
-                "title": raw["title"],
-                "url": raw["url"],
-                "created_at": parse_date(raw["createdAt"]),
-                "is_draft": bool(raw.get("isDraft")),
-                "reasons": set(),
-            })
-            row["reasons"].add(reason)
-    prs = sorted(merged.values(), key=lambda p: (p["created_at"], p["repo"], p["number"]))
-    for pr in prs:
-        pr["reasons"] = sorted(pr["reasons"])
-    return prs
-
-
-def render_prs(prs):
-    if not prs:
-        return "_No open PRs matching the backlog criteria._"
-    lines = ["| PR | Title | Opened | Why |", "| --- | --- | --- | --- |"]
-    for pr in prs:
-        short_repo = pr["repo"].split("/", 1)[1]
-        draft = " *(draft)*" if pr["is_draft"] else ""
-        title = pr["title"].replace("|", "\\|")
-        lines.append(
-            f"| [{short_repo}#{pr['number']}]({pr['url']}){draft} | {title} "
-            f"| {pr['created_at']} | {', '.join(pr['reasons'])} |"
-        )
-    return "\n".join(lines)
-
-
-def cmd_prs():
-    return render_prs(collect_prs())
 
 
 # --- PROJECT WORK ------------------------------------------------------------
@@ -587,11 +513,11 @@ def cmd_todos():
 
 
 # --- daily note --------------------------------------------------------------
-# Only these four sections are touched, so re-running is safe and the sections
+# Only these three sections are touched, so re-running is safe and the sections
 # `eod` appends later in the day survive untouched.
 
 SECTION_ORDER = ["IMPORTANT TODAY/THIS WEEK", "OPEN COMMITMENTS",
-                 "PR REVIEW BACKLOG", "PROJECT WORK"]
+                 "PROJECT WORK"]
 DAILY_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})\.md$")
 
 
@@ -643,10 +569,9 @@ def cmd_daily_note(day=None):
     bodies = {
         "IMPORTANT TODAY/THIS WEEK": cmd_important(),
         "OPEN COMMITMENTS": "![[Commitments.base#Daily Note View]]",
-        "PR REVIEW BACKLOG": cmd_prs(),
         "PROJECT WORK": "![[Project Work.base#Daily Note View]]",
     }
-    # Iterating in SECTION_ORDER means a fresh note gets the four headings
+    # Iterating in SECTION_ORDER means a fresh note gets the three headings
     # appended in spec order; an existing note keeps whatever order it has.
     for heading in SECTION_ORDER:
         text = upsert_section(text, heading, bodies[heading])
@@ -657,17 +582,14 @@ def cmd_daily_note(day=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="sod")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("prs", help="render the PR REVIEW BACKLOG table")
     sub.add_parser("project-work", help="regenerate the Project Work Base")
     sub.add_parser("todos", help="list open root TODOs with their todo:// keys")
     imp = sub.add_parser("important", help="render IMPORTANT TODAY/THIS WEEK")
     imp.add_argument("--limit", type=int, default=5)
     sub.add_parser("window", help="print the Slack/Gmail search cutoff date")
-    sub.add_parser("daily-note", help="write today's four SOD sections")
+    sub.add_parser("daily-note", help="write today's three SOD sections")
     args = parser.parse_args(argv)
-    if args.cmd == "prs":
-        print(cmd_prs())
-    elif args.cmd == "project-work":
+    if args.cmd == "project-work":
         print(cmd_project_work())
     elif args.cmd == "important":
         print(cmd_important(limit=args.limit))

@@ -1,12 +1,12 @@
 ---
 name: sod
 description: "Use when the user wants to start their day, generate a morning plan, or review overnight activity"
-allowed-tools: Bash(python3 *), Bash(gh *), Bash(short *), Read, Edit, Glob, mcp__glean_claude-code__search
+allowed-tools: Bash(python3 *), Bash(short *), Read, Edit, Glob, mcp__glean_claude-code__search
 ---
 
 # Start-of-Day
 
-Seed today's daily note with four sections: **IMPORTANT TODAY/THIS WEEK**, **OPEN COMMITMENTS**, **PR REVIEW BACKLOG**, **PROJECT WORK**.
+Seed today's daily note with three sections: **IMPORTANT TODAY/THIS WEEK**, **OPEN COMMITMENTS**, **PROJECT WORK**.
 
 Almost all of this is deterministic and lives in `sod.py`. Your only judgment call is deciding which Slack/Gmail phrase-search hits are real commitments. Everything else is a script invocation whose output goes into the note verbatim.
 
@@ -16,7 +16,7 @@ Almost all of this is deterministic and lives in `sod.py`. Your only judgment ca
 
 ## What you must NOT do
 
-- Never hand-write the PR REVIEW BACKLOG table, the IMPORTANT TODAY list, or any `Project Work/` note. All three are script output by design, so two runs with unchanged upstream state produce identical text.
+- Never hand-write the IMPORTANT TODAY list or any `Project Work/` note. Both are script output by design, so two runs with unchanged upstream state produce identical text.
 - Never create or edit `Commitments/` notes directly. Use `commitments.py commit-add`, which owns dedup and filenames.
 - Never fall back to the Shortcut MCP tools. PROJECT WORK must come from `short api` or not at all — the MCP path is not reproducible.
 - Never delegate Glean searches to a subagent. Subagents have fabricated Slack messages and incidents in the past. Call `mcp__glean_claude-code__search` yourself, in the main session.
@@ -113,13 +113,12 @@ Order matters: `commitments` recomputes `sort_key` across everything `commit-add
 
 - `project-work` fully regenerates `Project Work/` from Shortcut. Closed or reassigned stories, and epics left with no qualifying story, disappear on their own.
 - `commitments` recomputes ordering over `status: open` notes. `done` entries stay on disk as history.
-- `daily-note` writes only the four SOD sections. Anything else in the note — including sections `eod` added — is left alone, so re-running mid-day is safe.
+- `daily-note` writes only the three SOD sections. Anything else in the note — including sections `eod` added — is left alone, so re-running mid-day is safe.
 
 ## Degradation
 
 Each source fails independently. Note what was unavailable in your summary and continue:
 
-- `gh` fails → the PR table renders its placeholder; the rest of the run proceeds.
 - `short api` fails → say so and skip `project-work`. Do **not** substitute the Shortcut MCP.
 - Glean returns nothing → no new commitments; both Bases still regenerate.
 
@@ -130,7 +129,6 @@ Report:
 - the daily note path
 - commitment counts as `N created, N updated, N duplicate`
 - epic and story counts from `project-work`
-- PR row count
 - any source that was unavailable
 
 ## How the sections work
@@ -141,7 +139,6 @@ Useful when something looks wrong:
 |---|---|
 | IMPORTANT TODAY/THIS WEEK | Script-rendered. Merges open commitments, PROJECT WORK **stories only** (never epics), and unindented `- [ ]` items under `## Today`/`## Backlog` in `TODO.md`. Four bands: **overdue** (any source) → **started** stories by closest due date → **unstarted** stories by complexity → **everything else** by `due_date asc, complexity asc`. `backlog` stories are excluded entirely. A TODO already migrated into a commitment is skipped, so it counts once. Top 5. |
 | OPEN COMMITMENTS | Base embed, `![[Commitments.base#Daily Note View]]`. Filters `status == "open"`, sorts by `sort_key` alone. Mark one done by toggling `status` to `done` inline in the Base — no script needed. |
-| PR REVIEW BACKLOG | Script-rendered from four `gh` criteria: review-requested directly of me, review-requested for `huntresslabs/infrastructure-sre`, review-requested for `huntresslabs/idex`, and every open PR in `huntresslabs/infra-elastic`. Deduped by repo + number, sorted oldest-first. Drafts are excluded except when review-requested directly of me. |
 | PROJECT WORK | Base embed, `![[Project Work.base#Daily Note View]]`. Grouped by epic, sorted by `sort_key` alone. Within an epic, stories that block another story render first. |
 
 Both Bases sort by a precomputed integer `sort_key` because Obsidian Bases cannot express "partition into tiers, then sort within each tier". All tiering logic lives in `sod.py`.

@@ -108,115 +108,6 @@ class TestHelpers(unittest.TestCase):
                 sod.sh(["whatever"], retries=2)
 
 
-class TestPrBacklog(unittest.TestCase):
-    """Fixtures mirror live 2026-09-15 data plus the edge cases the spec names."""
-
-    FIXTURES = {
-        "review-requested": [
-            {"number": 1567, "title": "Tailscale operator", "isDraft": False,
-             "createdAt": "2026-09-03T19:14:55Z",
-             "url": "https://github.com/huntresslabs/infra-k8s/pull/1567",
-             "repository": {"nameWithOwner": "huntresslabs/infra-k8s"}},
-            {"number": 42, "title": "Draft, requested directly of me", "isDraft": True,
-             "createdAt": "2026-01-02T00:00:00Z",
-             "url": "https://github.com/huntresslabs/infra-aws/pull/42",
-             "repository": {"nameWithOwner": "huntresslabs/infra-aws"}},
-        ],
-        "team:infrastructure-sre": [
-            {"number": 890, "title": "Datadog monitors", "isDraft": False,
-             "createdAt": "2026-08-21T21:03:31Z",
-             "url": "https://github.com/huntresslabs/observability/pull/890",
-             "repository": {"nameWithOwner": "huntresslabs/observability"}},
-            {"number": 1567, "title": "Tailscale operator", "isDraft": False,
-             "createdAt": "2026-09-03T19:14:55Z",
-             "url": "https://github.com/huntresslabs/infra-k8s/pull/1567",
-             "repository": {"nameWithOwner": "huntresslabs/infra-k8s"}},
-        ],
-        "team:idex": [
-            {"number": 960, "title": "Key Vault public access", "isDraft": False,
-             "createdAt": "2026-09-14T17:00:54Z",
-             "url": "https://github.com/huntresslabs/infra-azure/pull/960",
-             "repository": {"nameWithOwner": "huntresslabs/infra-azure"}},
-            {"number": 719, "title": "Someone else's draft", "isDraft": True,
-             "createdAt": "2026-06-25T19:51:38Z",
-             "url": "https://github.com/huntresslabs/infra-azure/pull/719",
-             "repository": {"nameWithOwner": "huntresslabs/infra-azure"}},
-        ],
-        "repo:infra-elastic": [
-            {"number": 623, "title": "Draft in infra-elastic", "isDraft": True,
-             "createdAt": "2026-05-21T04:32:48Z",
-             "url": "https://github.com/huntresslabs/infra-elastic/pull/623"},
-            {"number": 700, "title": "Open in infra-elastic", "isDraft": False,
-             "createdAt": "2026-07-01T00:00:00Z",
-             "url": "https://github.com/huntresslabs/infra-elastic/pull/700"},
-        ],
-    }
-
-    def setUp(self):
-        self._real = sod.gh_json
-
-        def fake(args):
-            if "--review-requested" in args and "@me" in args:
-                return self.FIXTURES["review-requested"]
-            if "huntresslabs/infrastructure-sre" in args:
-                return self.FIXTURES["team:infrastructure-sre"]
-            if "huntresslabs/idex" in args:
-                return self.FIXTURES["team:idex"]
-            return self.FIXTURES["repo:infra-elastic"]
-
-        sod.gh_json = fake
-
-    def tearDown(self):
-        sod.gh_json = self._real
-
-    def test_sorted_created_at_asc_across_whole_table(self):
-        keys = [(p["repo"], p["number"]) for p in sod.collect_prs()]
-        self.assertEqual(keys, [
-            ("huntresslabs/infra-aws", 42),            # 2026-01-02, own draft
-            ("huntresslabs/infra-elastic", 700),       # 2026-07-01
-            ("huntresslabs/observability", 890),       # 2026-08-21
-            ("huntresslabs/infra-k8s", 1567),          # 2026-09-03
-            ("huntresslabs/infra-azure", 960),         # 2026-09-14
-        ])
-
-    def test_pr_matching_two_criteria_appears_once_with_both_reasons(self):
-        hits = [p for p in sod.collect_prs() if p["number"] == 1567]
-        self.assertEqual(len(hits), 1)
-        self.assertEqual(hits[0]["reasons"], ["review-requested", "team:infrastructure-sre"])
-
-    def test_own_draft_kept_when_review_requested_directly_of_me(self):
-        self.assertIn(42, [p["number"] for p in sod.collect_prs()])
-
-    def test_team_requested_draft_excluded(self):
-        self.assertNotIn(719, [p["number"] for p in sod.collect_prs()])
-
-    def test_infra_elastic_draft_excluded(self):
-        self.assertNotIn(623, [p["number"] for p in sod.collect_prs()])
-
-    def test_infra_elastic_rows_get_repo_filled_in(self):
-        row = next(p for p in sod.collect_prs() if p["number"] == 700)
-        self.assertEqual(row["repo"], "huntresslabs/infra-elastic")
-
-    def test_author_only_pr_is_absent(self):
-        """A PR authored by me but neither review-requested nor team-requested
-        must not appear: `--author` is never queried."""
-        self.assertNotIn(9999, [p["number"] for p in sod.collect_prs()])
-        self.assertFalse(any("--author" in query for _, _, query in sod.PR_QUERIES))
-
-    def test_render_is_byte_identical_across_runs(self):
-        self.assertEqual(sod.render_prs(sod.collect_prs()),
-                         sod.render_prs(sod.collect_prs()))
-
-    def test_render_contains_table_header_and_links(self):
-        out = sod.render_prs(sod.collect_prs())
-        self.assertIn("| PR | Title | Opened | Why |", out)
-        self.assertIn(
-            "[infra-k8s#1567](https://github.com/huntresslabs/infra-k8s/pull/1567)", out)
-
-    def test_empty_backlog_renders_placeholder(self):
-        self.assertIn("_No open PRs", sod.render_prs([]))
-
-
 class TestProjectWork(unittest.TestCase):
     WORKFLOWS = [
         {"name": "ITDR - Rapid Flow", "states": [
@@ -701,13 +592,10 @@ class TestDailyNote(unittest.TestCase):
         sod.PROJECT_DIR = self.root / "Project Work"
         sod.TODO_PATH = self.root / "TODO.md"
         sod.TODO_PATH.write_text("## Today\n- [ ] Something to do\n")
-        self._real_gh_json = sod.gh_json
-        sod.gh_json = lambda args: []
         self._real_load_commitments = sod.load_commitments
         sod.load_commitments = lambda include_done=False: []
 
     def tearDown(self):
-        sod.gh_json = self._real_gh_json
         sod.load_commitments = self._real_load_commitments
 
     def test_path_uses_year_and_month_folders(self):
@@ -724,14 +612,14 @@ class TestDailyNote(unittest.TestCase):
         self.assertEqual(sod.latest_daily_date(before=dt.date(2026, 9, 15)),
                          dt.date(2026, 9, 12))
 
-    def test_all_four_sections_written_in_order(self):
+    def test_all_three_sections_written_in_order(self):
         sod.cmd_daily_note(day=dt.date(2026, 9, 15))
         text = sod.daily_note_path(dt.date(2026, 9, 15)).read_text()
         positions = [text.index(f"## {h}") for h in sod.SECTION_ORDER]
         self.assertEqual(positions, sorted(positions))
         self.assertEqual(sod.SECTION_ORDER, [
             "IMPORTANT TODAY/THIS WEEK", "OPEN COMMITMENTS",
-            "PR REVIEW BACKLOG", "PROJECT WORK"])
+            "PROJECT WORK"])
 
     def test_bases_are_embedded_not_rendered(self):
         sod.cmd_daily_note(day=dt.date(2026, 9, 15))
